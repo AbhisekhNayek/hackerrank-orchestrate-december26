@@ -1,6 +1,6 @@
 # CampaignIQ foundation
 
-This phase loads campaign requests, looks up case scopes and dated client deliveries in read-only SQLite, and returns a schema-valid plan through `agent.plan_case`. The financial decision engine is a later phase. The current plans leave the budget unallocated. Use the commands below to validate the foundation with the supplied dataset.
+This phase retrieves typed campaign evidence and returns a schema-valid plan through `agent.plan_case`. The financial decision engine is a later phase. The current plans leave the budget unallocated. Use the commands below to validate the foundation with the supplied dataset.
 
 ## Setup and offline run
 
@@ -19,6 +19,12 @@ python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --
 ```
 
 The evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. Evidence quality and allocation decisions will need separate checks once the financial engine is implemented.
+
+## Evidence retrieval
+
+`EvidenceStore.marketing_requests()` reads the request CSV and can filter by case or campaign. `EvidenceStore.for_request(request)` returns a typed `EvidenceBundle`. Use `EvidenceStore.tools_for(request)` for individual scoped SQLite tools. Client scopes and deliveries stay separate from the campaign's mapped peers. The brief, ads, reports, limits, video intervals and complete comparison arms retain their release identifiers. The bundle preserves each member of a multi-delivery arm for later analysis.
+
+Each historical query uses the request's `as_of`, including delivery and publication dates and both dates on ad limits. Report selection keeps one applicable snapshot per delivery and outcome or metric. A known `settles_on` records expected settlement, and a later published value is required to establish confirmation. A review is partial only when the release indicates an incomplete export, the measured window is shorter than the requested window, or the request provides an explicit partial audit handoff. The trace shows which permitted snapshots were visible and which were selected. [Data contract](docs/DATA_CONTRACT.md)
 
 ## Gemini opt-in
 

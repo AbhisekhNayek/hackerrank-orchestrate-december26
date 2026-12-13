@@ -1,8 +1,8 @@
 from schemas import CampaignPlan, CampaignRequest, EvidenceRef
-from tools.evidence import CaseScope
+from tools.evidence_models import CaseScope
 
 
-def deferred_plan(request: CampaignRequest, scopes: list[CaseScope]) -> CampaignPlan:
+def deferred_plan(request: CampaignRequest, scopes: tuple[CaseScope, ...]) -> CampaignPlan:
     references = []
     for scope in scopes:
         eligibility = "eligible" if scope.eligible else "ineligible"

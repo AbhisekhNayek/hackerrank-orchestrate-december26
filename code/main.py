@@ -6,7 +6,7 @@ import json
 import sqlite3
 import sys
 from collections import Counter
-from dataclasses import replace
+from dataclasses import asdict, replace
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -15,7 +15,7 @@ from agent import CaseRun, plan_case
 from config import REPO_ROOT, ConfigError, Settings
 from prompts import CONNECTIVITY
 from providers.gemini import GeminiProvider
-from tools.csv_io import CsvFormatError, atomic_text, read_requests, write_plans
+from tools.csv_io import CsvFormatError, atomic_text, write_plans
 from tools.evidence import EvidenceStore
 
 
@@ -45,10 +45,25 @@ def _check_write_paths(args: argparse.Namespace, settings: Settings) -> None:
 
 
 def _case_trace(run: CaseRun) -> dict[str, object]:
+    evidence = run.evidence
+    states = []
+    for name, results in (("success_event", evidence.success_outcomes), ("secondary_metric", evidence.requested_secondary)):
+        for result in results:
+            report = result.report
+            states.append({
+                "kind": name, "delivery_id": result.delivery_id, "status": result.status,
+                "report_id": report.report_id if report else None,
+                "reported_on": report.reported_on.isoformat() if report else None,
+                "settles_on": report.settles_on.isoformat() if report and report.settles_on else None,
+            })
     return {
         "case_id": run.plan.case_id,
+        "as_of": evidence.request.as_of.isoformat(),
         "scope_ids": [ref.source_id for ref in run.plan.evidence_refs_json],
         "delivery_ids": run.delivery_ids,
+        "peer_delivery_ids": [row.delivery_id for row in evidence.peer_deliveries],
+        "retrievals": [asdict(step) for step in evidence.retrievals],
+        "report_states": states,
         "intent_origin": run.intent.origin,
         "intent_status": run.intent.reason,
         "tasks": run.intent.value.tasks if run.intent.value else [],
@@ -59,13 +74,11 @@ def run_plans(args: argparse.Namespace, settings: Settings) -> int:
     if args.mode is not None:
         settings = replace(settings, mode=args.mode)
     _check_write_paths(args, settings)
-    requests = read_requests(args.requests)
-    if args.case_id is not None:
-        requests = [request for request in requests if request.case_id == args.case_id]
+    evidence = EvidenceStore(args.dataset, args.requests)
+    requests = evidence.marketing_requests(case_id=args.case_id)
     if not requests:
         raise CsvFormatError("No matching requests")
 
-    evidence = EvidenceStore(args.dataset)
     provider = GeminiProvider(settings) if settings.mode == "gemini" else None
     try:
         cases = [plan_case(request, evidence, provider) for request in requests]

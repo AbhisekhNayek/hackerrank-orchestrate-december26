@@ -1,3 +1,3 @@
 # Run traces
 
-Use the CLI's `--trace` option to create a local JSONL file here. Each case records the scope and delivery IDs inspected and the structured intent status. A Gemini run also records its observed usage. Generated trace files are ignored by Git.
+Use the CLI's `--trace` option to create a local JSONL file here. Each case records its request cutoff, client and peer delivery IDs, retrieval tools, tool parameters, retrieved source IDs, selected snapshot IDs, and the filters applied during retrieval. `report_states` records the selected source, publication date, expected settlement date and maturity for each requested metric. A Gemini run also records its structured intent status and observed usage. Retrieval uses local SQLite and release files in either mode. Generated trace files are ignored by Git.
