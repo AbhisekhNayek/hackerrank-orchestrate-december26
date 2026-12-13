@@ -12,6 +12,7 @@ from providers.mock import MockProvider
 from schemas import CSV_COLUMNS, Allocation, Metric, ProposedComparison
 from tools.csv_io import read_plans, read_requests, write_plans
 from tools.evidence import EvidenceStore
+from decimal import Decimal
 
 DATASET = Path(__file__).resolve().parents[2] / "dataset"
 
@@ -40,12 +41,12 @@ class ContractTests(unittest.TestCase):
             ProposedComparison(status="proposed", comparison_id=None, arms=["A", "B"], varied=["copy"],
                                held_fixed=["scope"], decision_rule="Wait for both metrics", estimated_cost_usd=1)
 
-    def test_api_retains_budget_and_emits_exact_columns(self):
+    def test_api_reconciles_budget_and_emits_exact_columns(self):
         request = read_requests(DATASET / "sample_marketing_requests.csv")[0]
         run = plan_case(request, EvidenceStore(DATASET))
         self.assertEqual(run.intent.reason, "offline")
-        self.assertEqual(run.plan.allocations_json, [])
-        self.assertEqual(run.plan.unallocated_budget_usd, request.budget_usd)
+        self.assertTrue(run.plan.allocations_json)
+        self.assertEqual(check_contract([request], [run.plan]), [])
         self.assertTrue(run.delivery_ids)
         handle = io.StringIO()
         write_plans(handle, [run.plan])
@@ -53,7 +54,9 @@ class ContractTests(unittest.TestCase):
         handle.seek(0)
         reader = csv.DictReader(handle)
         self.assertEqual(tuple(reader.fieldnames), CSV_COLUMNS)
-        self.assertEqual(json.loads(next(reader)["allocations_json"]), [])
+        row = next(reader)
+        self.assertEqual(sum(Decimal(str(item["allocation_usd"])) for item in json.loads(row["allocations_json"]))
+                         + Decimal(row["unallocated_budget_usd"]), request.budget_usd)
 
     def test_mock_response_and_fallback_leave_spend_unchanged(self):
         request = read_requests(DATASET / "sample_marketing_requests.csv")[0]

@@ -1,6 +1,6 @@
 # CampaignIQ
 
-`agent.plan_case` retrieves typed campaign evidence and computes the Phase 4 financial and performance metrics. The CSV includes delivery-level metrics, evidence references, and applicable scenarios. The booking decision is Phase 5.
+`agent.plan_case` retrieves typed campaign evidence, computes the financial metrics, and recommends authorized rollout spend. The CSV includes allocations, unallocated budget, delivery-level metrics, evidence references, and applicable scenarios.
 
 ## Setup and offline run
 
@@ -12,13 +12,13 @@ python -m unittest discover -s code -p "test_*.py" -v
 python code/main.py plan --mode offline --requests dataset/sample_marketing_requests.csv --output .campaigniq-cache/sample-plans.csv --trace code/traces/sample.jsonl
 ```
 
-Keep the output under `.campaigniq-cache/` until the decision engine is ready to produce a submission. Omit `--output` to write CSV to stdout. With `--case-id`, the same command runs one request. To check a CSV independently, run the evaluator from `code/`:
+Keep development outputs under `.campaigniq-cache/`. Omit `--output` to write CSV to stdout. With `--case-id`, the same command runs one request. The structural evaluator runs from `code/`.
 
 ```console
 python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --plans ../.campaigniq-cache/sample-plans.csv
 ```
 
-The structural evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. The Phase 4 regression compares the same planning API's metrics against the worked plans. Run it from `code/`.
+The structural evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. Run the worked-plan regression from `code/` to compare the same planning API's metric values, funded placements, spend amounts, and unallocated balance.
 
 ```console
 python -m evaluation.worked_metrics
@@ -28,9 +28,17 @@ python -m evaluation.worked_metrics
 
 `CaseRun.metrics` contains per-delivery calculations and request-level scenarios. Every calculated metric carries source IDs and its calculation inputs. Python uses exact ratios for threshold comparisons and decimal currency for net value. The calculation engine uses the request cutoff and requires comparable, disjoint evidence for pooled results. Pending or undefined values serialize as null. Confirmed measured zeros serialize as numeric zero.
 
-The worked metric regression covers 37 cases and 270 listed placements. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed values. It checks statuses, limits, flags and counts exactly. Worked answers are read only by the offline evaluator and tests.
+The worked regression checks all 37 cases, 59 funded placements, and 270 listed metric entries. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed metrics. It compares spend, balances, statuses, limits, flags, and counts exactly. The offline evaluator and tests use the worked answers as fixtures.
 
 Reporting coverage can limit a scenario. A browser-session dashboard supports a conditional sensitivity calculation on its listed candidates. A full-cohort bound requires a validated, finite candidate set. An overdue report without a new settlement date leaves deadline feasibility pending. A signed quote shared by several deliveries needs evidence identifying its historical basis before it can support a per-placement projection.
+
+## Rollout allocation
+
+Each candidate uses the eligible case scope and its own qualifying delivery evidence, secondary limit, and currently effective signed terms. Flexible spending uses integer cents. Local fulfillment units impose a spend cap of `floor(100 × units ÷ expected outcomes per dollar)` cents. For net value, the solver ranks incremental contribution per dollar after incentive and media costs. It requires a positive contribution.
+
+The allocator uses marginal greedy selection for independent scope and placement caps. Shared ad-group caps use exact integer minimum-cost flow, with branching for intersecting groups. It compares whole signed bookings and portfolio combinations at their quoted prices. Equal marginal scores use stable scope and ad IDs. The allocation trace records the source IDs, constraints, inputs, and reasons for each excluded candidate.
+
+An explicit reserve reduces the available rollout budget. A proposed experiment uses the balance after the rollout. Signed image, video, crop, and other creative conditions that the available catalog facts cannot verify leave the placement pending clearance.
 
 ## Evidence retrieval
 
@@ -47,7 +55,7 @@ python code/main.py smoke-gemini
 python code/main.py plan --mode gemini --requests dataset/sample_marketing_requests.csv --trace code/traces/sample-gemini.jsonl
 ```
 
-The first command sends one small structured-generation request with no dataset content. It bypasses caching and retrying. It exits `0` for a validated reply, `2` when a key or call budget is unavailable, and `1` for a failed request or an invalid reply. Gemini mode on `plan` uses model responses only to classify request intent in the trace, while Python produces the same deferred plan. The default is offline. Gemini mode uses the configured Gemini model and falls back locally on errors. Charges, if any, depend on the configured Gemini account and model. The application does not change accounts, providers, or models during a run.
+The first command sends one small structured-generation request with no dataset content. It bypasses caching and retrying. It exits `0` for a validated reply, `2` when a key or call budget is unavailable, and `1` for a failed request or an invalid reply. Gemini mode on `plan` classifies request intent in the trace. Python computes metrics and allocations in either mode. The default is offline. Gemini mode uses the configured Gemini model and falls back locally on errors. Charges, if any, depend on the configured Gemini account and model.
 
 | Setting | Default and behavior |
 | --- | --- |

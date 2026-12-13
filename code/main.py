@@ -66,6 +66,9 @@ def _case_trace(run: CaseRun) -> dict[str, object]:
         "report_states": states,
         "decision_metrics": [row.model_dump(exclude_unset=True) for row in run.metrics.placements],
         "case_calculations": [row.model_dump(exclude_unset=True) for row in run.metrics.case_calculations],
+        "allocation_solver": run.allocation.solver,
+        "allocation_candidates": [asdict(candidate) for candidate in run.allocation.candidates],
+        "booking_options": run.allocation.booking_options,
         "intent_origin": run.intent.origin,
         "intent_status": run.intent.reason,
         "tasks": run.intent.value.tasks if run.intent.value else [],
@@ -109,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--env-file", type=Path, default=REPO_ROOT / ".env")
     commands = parser.add_subparsers(dest="command", required=True)
-    plan = commands.add_parser("plan", help="generate foundation plans without authorizing spend")
+    plan = commands.add_parser("plan", help="generate evidence-backed campaign budget plans")
     plan.add_argument("--dataset", type=Path, default=REPO_ROOT / "dataset")
     plan.add_argument("--requests", type=Path, required=True)
     plan.add_argument("--case-id")
