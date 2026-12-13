@@ -1,0 +1,33 @@
+# Local challenge submission artifacts
+/log.txt
+/agent-trace/
+/*.zip
+/output.csv
+/submission-stage/
+/.transcript-package-*/
+
+# Credentials and local configuration
+.env
+.env.*
+!.env.sample
+.envrc
+auth.json
+config.toml
+credentials
+credentials.json
+secrets.json
+*.pem
+*.key
+*.p12
+*.pfx
+.aws/
+.codex/
+
+# Local dependencies, environments, and caches
+.venv/
+venv/
+.conda/
+.direnv/
+node_modules/
+__pycache__/
+.pytest_cache/
