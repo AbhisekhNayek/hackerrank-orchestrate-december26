@@ -19,13 +19,16 @@ The default run writes all scored requests to root `output.csv` and records the 
 
 Each validated case is saved in `.campaigniq-cache/planning.sqlite`. Rerun the same command after an interruption. The checkpoint verifies the request contents, evidence files, planner code, and run settings before reusing a result. A local-only run also checks the creative response cache for changes. Use `--checkpoint` with a different SQLite filename for a fresh batch. CSV and JSONL files are each published after the full request set validates.
 
-The structural evaluator runs from `code/`.
+Run the independent evaluator from `code/` after generating the scored and sample artifacts.
 
 ```console
-python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --plans ../.campaigniq-cache/sample.csv
+python -m evaluation.main
+python -m evaluation.main --sample
 ```
 
-The structural evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. Run the worked-plan regression from `code/` to compare the same planning API's metric values, funded placements, spend amounts, and unallocated balance.
+The evaluator reads the original release and audits the output CSV against its execution trace. The scored run writes `code/evaluation/evaluation.md` and `code/evaluation/usage_report.md`. Sample reports go under `.campaigniq-cache/`. A failed check returns a nonzero exit code. The reports distinguish deterministic failures from cases that need human review for missing or ambiguous evidence. Use `--contract-only` for CSV-only validation or `--code-zip ../code.zip` to also inspect an assembled code archive.
+
+Run the worked-plan regression from `code/` to compare the planning API against the published samples.
 
 ```console
 python -m evaluation.worked_metrics
@@ -35,7 +38,7 @@ python -m evaluation.worked_metrics
 
 `CaseRun.metrics` contains per-delivery calculations and request-level scenarios. Every calculated metric carries source IDs and its calculation inputs. Python uses exact ratios for threshold comparisons and decimal currency for net value. The calculation engine uses the request cutoff and requires comparable, disjoint evidence for pooled results. Pending or undefined values serialize as null. Confirmed measured zeros serialize as numeric zero.
 
-The worked regression checks all 37 cases, 59 funded placements, and 270 listed metric entries. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed metrics. It compares spend, balances, statuses, limits, flags, and counts exactly. The offline evaluator and tests use the worked answers as fixtures.
+The worked regression checks all 37 cases, 59 funded placements, and 270 listed metric entries. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed metrics. It compares spend, balances, statuses, limits, flags, and counts exactly. Worked answers are used only for development regression checks.
 
 ## Comparison analysis and test design
 
