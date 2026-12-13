@@ -10,6 +10,7 @@
 .env
 .env.*
 !.env.sample
+!/code/.env.example
 .envrc
 auth.json
 config.toml
@@ -31,3 +32,8 @@ venv/
 node_modules/
 __pycache__/
 .pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.campaigniq-cache/
+/code/traces/*
+!/code/traces/README.md
