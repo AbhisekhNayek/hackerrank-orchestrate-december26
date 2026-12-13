@@ -9,13 +9,20 @@ From the repository root with Python 3.11 or newer:
 ```console
 python -m pip install -r code/requirements.txt
 python -m unittest discover -s code -p "test_*.py" -v
-python code/main.py plan --mode offline --requests dataset/sample_marketing_requests.csv --output .campaigniq-cache/sample-plans.csv --trace code/traces/sample.jsonl
+python code/main.py
+python code/main.py --sample
+python code/main.py --case-id case_01
+python code/main.py --offline
 ```
 
-Keep development outputs under `.campaigniq-cache/`. Omit `--output` to write CSV to stdout. With `--case-id`, the same command runs one request. The structural evaluator runs from `code/`.
+The default run writes all scored requests to root `output.csv` and records the trace at `code/traces/scored.jsonl`. Sample and single-case CSVs go under `.campaigniq-cache/`. Case lookup checks the scored requests, then the sample requests when no alternate input was selected. Use `--requests`, `--output`, or `--trace` to override the files. Use `--stdout` to stream CSV. `--offline` forces local planning even with Gemini configured.
+
+Each validated case is saved in `.campaigniq-cache/planning.sqlite`. Rerun the same command after an interruption. The checkpoint verifies the request contents, evidence files, planner code, and run settings before reusing a result. A local-only run also checks the creative response cache for changes. Use `--checkpoint` with a different SQLite filename for a fresh batch. CSV and JSONL files are each published after the full request set validates.
+
+The structural evaluator runs from `code/`.
 
 ```console
-python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --plans ../.campaigniq-cache/sample-plans.csv
+python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --plans ../.campaigniq-cache/sample.csv
 ```
 
 The structural evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. Run the worked-plan regression from `code/` to compare the same planning API's metric values, funded placements, spend amounts, and unallocated balance.

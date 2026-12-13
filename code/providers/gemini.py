@@ -26,7 +26,8 @@ TOKEN_FIELDS = {
 
 class GeminiProvider:
     def __init__(self, settings: Settings, *, use_cache: bool = True, stop_on_quota: bool = False,
-                 min_interval: float = 0, sleep: Callable[[float], None] = time.sleep):
+                 min_interval: float = 0, sleep: Callable[[float], None] = time.sleep,
+                 reserve_call: Callable[[], bool] | None = None):
         self.settings = settings
         self.cache = ResponseCache(settings.cache_path) if use_cache else None
         self.sleep = sleep
@@ -36,7 +37,9 @@ class GeminiProvider:
         self.cache_hits = 0
         self.calls_with_usage = 0
         self.tokens: Counter[str] = Counter()
+        self.token_observations: Counter[str] = Counter()
         self.failures: Counter[str] = Counter()
+        self.reserve_call = reserve_call
         self.min_interval = min_interval
         self.last_call: float | None = None
         self.stop_on_quota = stop_on_quota
@@ -72,6 +75,7 @@ class GeminiProvider:
                 "cache_hits": self.cache_hits, "calls_with_usage": self.calls_with_usage,
                 "calls_without_usage": self.calls - self.calls_with_usage,
                 "failed_attempts": dict(self.failures),
+                "token_field_observations": dict(self.token_observations),
                 **{key: self.tokens.get(key) for key in TOKEN_FIELDS},
             }
 
@@ -85,6 +89,7 @@ class GeminiProvider:
             with self.lock:
                 self.calls_with_usage += 1
                 self.tokens.update(observed)
+                self.token_observations.update(observed.keys())
 
     def _claim_call(self) -> bool:
         with self.lock:
@@ -94,6 +99,8 @@ class GeminiProvider:
                 wait = self.min_interval - (time.monotonic() - self.last_call)
                 if wait > 0:
                     self.sleep(wait)
+            if self.reserve_call is not None and not self.reserve_call():
+                return False
             self.last_call = time.monotonic()
             self.calls += 1
             return True

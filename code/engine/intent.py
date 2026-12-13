@@ -178,3 +178,14 @@ def derive_intent(request: CampaignRequest, *, has_completed: bool = False,
                       named_ads=list(dict.fromkeys(re.findall(r"\bad_\d+\b", question))),
                       minimum_confirmed_outcomes=authority.minimum_outcomes, approvals=approvals,
                       experiment=experiment), hint
+
+
+def reconcile_intent(spec: IntentSpec, request: CampaignRequest, *, has_completed: bool,
+                     has_test_quote: bool) -> IntentSpec:
+    """Add requirements only established by the retrieved signed records."""
+    evidence_spec, _ = derive_intent(request, has_completed=has_completed, has_test_quote=has_test_quote)
+    return IntentSpec(**{
+        **spec.model_dump(),
+        "capabilities": list(dict.fromkeys([*spec.capabilities, *evidence_spec.capabilities])),
+        "experiment": spec.experiment or evidence_spec.experiment,
+    })
