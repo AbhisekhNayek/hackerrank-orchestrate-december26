@@ -103,7 +103,7 @@ class EvidenceStore:
             limits = tools.ad_limits()
             comparisons = tools.completed_comparisons()
             segments = tools.video_segment_metrics()
-            primary = primary_results(client, outcomes, request.success_event)
+            primary = primary_results(client, outcomes, request.success_event, request.as_of)
             guardrail = secondary_results(client, secondary, request)
             reports = tuple(result.report for result in (*primary, *guardrail) if result.report is not None)
             handoff_ids = tuple(result.partial_review.source_id for result in guardrail if result.partial_review)

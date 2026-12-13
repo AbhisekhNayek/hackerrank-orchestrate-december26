@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from engine.allocation import AllocationResult, allocate
 from engine.case_metrics import CaseMetrics, calculate_case
 from engine.comparisons import analyze_comparisons
-from engine.creative import CreativeReview, review_creative
+from engine.creative import CreativeReview, add_copy_treatment, review_creative
 from engine.experiments import propose_experiment
 from engine.fallback import build_plan
 from engine.intent import IntentHint, IntentSpec, derive_intent, reconcile_intent
@@ -52,6 +52,7 @@ def plan_case(
     creative = review_creative(bundle, allocation, creative_inspector)
     analyzed, comparison_refs = analyze_comparisons(bundle, allocation)
     experiment = propose_experiment(bundle, intent_spec.experiment, allocation, analyzed, creative)
+    add_copy_treatment(creative, experiment.proposal, request.question)
     comparisons = [*analyzed, *([experiment.proposal] if experiment.proposal else [])]
     plan = build_plan(request, bundle.scopes, metrics, allocation)
     refs = {(ref.source_id, ref.detail): ref for ref in

@@ -31,7 +31,7 @@ DESIGNS = (
     (r"starter tests|starter-test instruction", "starter-test instruction",
      "Add “Run the assigned starter tests before submitting your review.”", ("video", "exercise", "opening line")),
     (r"sentence about verification|verification.message|expected.output|result verification cue",
-     "verification instruction", "Add an explicit expected-output check before workflow submission",
+     "verification instruction", "Replace the verification instruction with “Compare the workflow output with the expected result before submitting it.”",
      ("opening line", "video", "assigned workflow")),
     (r"delivery.message test|free.delivery alongside", "delivery copy",
      "Add a line describing the client's approved first-order delivery terms", ("price", "promotional terms")),

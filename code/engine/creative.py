@@ -162,7 +162,14 @@ def _lookups(bundle: EvidenceBundle, allocation: AllocationResult) -> tuple[list
     refs = re.findall(r"\bdelivery_\d+\b", q)
     explicit_peer = {delivery_ads[i] for i in refs if i in delivery_ads and any(
         d.delivery_id == i for d in bundle.peer_deliveries)}
-    peers = [a for a in bundle.peer_ads if a.ad_id in explicit_peer] if refs else list(bundle.peer_ads[:1])
+    peers = [a for a in bundle.peer_ads if a.ad_id in explicit_peer]
+    if not refs and bundle.peer_ads:
+        words = re.findall(r"\w+", q.casefold())
+        phrases = {f"{a} {b}" for a, b in zip(words, words[1:])}
+        def peer_rank(ad):
+            caption = " ".join(re.findall(r"\w+", (ad.ad_copy or "").casefold()))
+            return (-(ad.brand.casefold() in q.casefold()), -sum(p in caption for p in phrases), ad.ad_id)
+        peers = [min(bundle.peer_ads, key=peer_rank)]
     peer_requested = bool(PEER_TASK.search(q) or explicit_peer)
     if not peer_requested:
         peers = []
@@ -208,6 +215,17 @@ def _recommend(review: CreativeReview, bundle: EvidenceBundle, allocation: Alloc
     if peer and peer_evidence:
         review.peer_use = "creative_inspiration"
         review.references.append(EvidenceRef(source_id=peer.ad_id, detail=f"Peer creative inspiration. {peer_evidence}"))
+        if not re.search(r"\bdelivery_\d+\b", question):
+            client_audiences = {s.audience for s in bundle.scopes if s.eligible}
+            audiences = {s.scope_id: s.audience for s in bundle.peer_scopes}
+            flights = [d for d in bundle.peer_deliveries if d.ad_id == peer.ad_id]
+            if flights:
+                flight = min(flights, key=lambda d: (audiences.get(d.scope_id) not in client_audiences,
+                                                      -d.delivery_date.toordinal(), d.delivery_id))
+                review.references.append(EvidenceRef(source_id=flight.delivery_id,
+                    detail=f"{peer.brand} served {peer.ad_id} on {flight.delivery_date} to "
+                           f"{audiences.get(flight.scope_id, 'an unspecified audience')}. "
+                           "The peer flight provides creative context. Isolating a copy change requires matched offers and assigned arms."))
         if visual_peer:
             source = visual_peer[0].target.media_path
             review.references.append(EvidenceRef(source_id=source, detail=f"{visual_peer[2]} shows {peer_evidence}."))
@@ -253,10 +271,12 @@ def _recommend(review: CreativeReview, bundle: EvidenceBundle, allocation: Alloc
             reference=peer_evidence, reason=f"Use the peer creative as inspiration. {gate}", source_id=peer.ad_id))
     elif MOVING_MEDIA.search(question) and re.search(r"\b(?:opening|selector|timestamp|transition)\b", question, re.I):
         choices = {d.delivery_id: d.ad_id for d in bundle.client_deliveries}
+        active = {s.scope_id for s in bundle.scopes if s.eligible}
+        eligible_ids = {d.delivery_id for d in bundle.client_deliveries if d.scope_id in active}
         candidates = [ad.ad_id for ad in [existing, *selected] if any(
-            item.target.ad_id == ad.ad_id and item.observation for item in review.media)]
+            seg.delivery_id in eligible_ids and choices.get(seg.delivery_id) == ad.ad_id for seg in bundle.video_segments)]
         segments = [s for s in bundle.video_segments if candidates and choices.get(s.delivery_id) == candidates[0] and
-                    s.cta_clicks is not None and s.playbacks_at_start > 0]
+                    s.delivery_id in eligible_ids and s.cta_clicks is not None and s.playbacks_at_start > 0]
         ranked = sorted(segments, key=lambda r: (-Fraction(r.cta_clicks, r.playbacks_at_start),
                                                 r.segment_start_ms, r.segment_report_id))
         for seg in ranked:
@@ -278,6 +298,19 @@ def _recommend(review: CreativeReview, bundle: EvidenceBundle, allocation: Alloc
                     reference=reference, source_id=media.target.media_path,
                     reason=f"The segment recorded {rate:.2f} CTA clicks per 100 starts. Treat it as a test hypothesis. {gate}"))
                 break
+        if not review.recommendations and ranked and ranked[0].segment_start_ms > 0:
+            seg = ranked[0]
+            interval = f"{timestamp(seg.segment_start_ms)} to {timestamp(seg.segment_end_ms)}"
+            review.references.append(EvidenceRef(source_id=seg.segment_report_id,
+                detail=f"{seg.delivery_id} logged {seg.cta_clicks} CTA clicks from {seg.playbacks_at_start} "
+                       f"segment starts in the original playback interval {interval}."))
+            review.recommendations.append(CreativeRecommendation(
+                ad_variant_id=choices[seg.delivery_id], element="opening shot test",
+                proposed_change=f"Inspect the original {interval} interval before testing it as the opener. "
+                                "Keep the rest of the edit, offer and CTA fixed.",
+                reference="Timing from the delivery segment report. Shot content requires inspection.",
+                reason=f"This interval led the reviewed segments in clicks per playback start. {gate}",
+                source_id=seg.segment_report_id))
     if not review.recommendations:
         observed = _visual_detail(review.media, existing.ad_id)
         if observed:
@@ -312,6 +345,24 @@ def _recommend(review: CreativeReview, bundle: EvidenceBundle, allocation: Alloc
                 break
     if copy.opening_line:
         review.references.append(EvidenceRef(source_id=existing.ad_id, detail=f"Catalog opening “{copy.opening_line}”"))
+
+
+def add_copy_treatment(review, proposal, question):
+    """Attach the requested draft to its actual control ad and catalog sentence."""
+    if not proposal or len(proposal.arms) != 2 or not re.search(
+            r"testable sentence|sentence about verification|verification.message test", question, re.I):
+        return
+    control = re.fullmatch(r"Current (ad_[\w-]+) creative", proposal.arms[0])
+    if not control:
+        return
+    copy = next((c for c in review.copies if c.ad_id == control[1] and c.source == "campaign"), None)
+    if not copy or not copy.opening_line:
+        return
+    reference = next((line for line in copy.product_messages if re.search(r"check|verif", line, re.I)), copy.opening_line)
+    review.recommendations.append(CreativeRecommendation(
+        ad_variant_id=copy.ad_id, element=proposal.varied[0], proposed_change=proposal.arms[1],
+        reference=reference, reason=proposal.decision_rule, source_id=copy.ad_id))
+    review.references.append(EvidenceRef(source_id=copy.ad_id, detail=f"Control copy: {reference}"))
 
 
 def review_creative(bundle: EvidenceBundle, allocation: AllocationResult, inspector: CreativeInspector | None) -> CreativeReview:

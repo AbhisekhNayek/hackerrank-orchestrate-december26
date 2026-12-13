@@ -4,6 +4,7 @@ from decimal import Decimal
 from fractions import Fraction
 
 from engine.allocation import AllocationResult, Candidate
+from engine.diagnostics import explain_diagnostics
 from schemas import ProposedComparison
 from tools.evidence_models import EvidenceBundle
 
@@ -94,6 +95,10 @@ def explain_plan(bundle: EvidenceBundle, result: AllocationResult, experiment: P
             sentences.append(experiment.feasibility_note)
     if experiment_note:
         sentences.append(experiment_note)
+    diagnostic, refs = explain_diagnostics(bundle)
+    if diagnostic:
+        sentences.append(diagnostic)
+        sources.update(refs)
     if media_gap:
         sentences.append("The requested visual or audio details are unavailable in the inspected evidence.")
     return " ".join(sentences), sources
