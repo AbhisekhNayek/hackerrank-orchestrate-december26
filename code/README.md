@@ -1,6 +1,6 @@
-# CampaignIQ foundation
+# CampaignIQ
 
-This phase retrieves typed campaign evidence and returns a schema-valid plan through `agent.plan_case`. The financial decision engine is a later phase. The current plans leave the budget unallocated. Use the commands below to validate the foundation with the supplied dataset.
+`agent.plan_case` retrieves typed campaign evidence and computes the Phase 4 financial and performance metrics. The CSV includes delivery-level metrics, evidence references, and applicable scenarios. The booking decision is Phase 5.
 
 ## Setup and offline run
 
@@ -18,7 +18,19 @@ Keep the output under `.campaigniq-cache/` until the decision engine is ready to
 python -m evaluation.main --requests ../dataset/sample_marketing_requests.csv --plans ../.campaigniq-cache/sample-plans.csv
 ```
 
-The evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. Evidence quality and allocation decisions will need separate checks once the financial engine is implemented.
+The structural evaluator checks the CSV contract, coverage, duplicate placements and budget reconciliation. The Phase 4 regression compares the same planning API's metrics against the worked plans. Run it from `code/`.
+
+```console
+python -m evaluation.worked_metrics
+```
+
+## Financial and performance metrics
+
+`CaseRun.metrics` contains per-delivery calculations and request-level scenarios. Every calculated metric carries source IDs and its calculation inputs. Python uses exact ratios for threshold comparisons and decimal currency for net value. The calculation engine uses the request cutoff and requires comparable, disjoint evidence for pooled results. Pending or undefined values serialize as null. Confirmed measured zeros serialize as numeric zero.
+
+The worked metric regression covers 37 cases and 270 listed placements. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed values. It checks statuses, limits, flags and counts exactly. Worked answers are read only by the offline evaluator and tests.
+
+Reporting coverage can limit a scenario. A browser-session dashboard supports a conditional sensitivity calculation on its listed candidates. A full-cohort bound requires a validated, finite candidate set. An overdue report without a new settlement date leaves deadline feasibility pending. A signed quote shared by several deliveries needs evidence identifying its historical basis before it can support a per-placement projection.
 
 ## Evidence retrieval
 

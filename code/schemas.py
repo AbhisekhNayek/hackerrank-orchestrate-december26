@@ -4,7 +4,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, model_validator
 
 CSV_COLUMNS = (
     "case_id", "allocations_json", "unallocated_budget_usd", "decision_metrics_json",
@@ -60,6 +60,8 @@ class Metric(ContractModel):
     status: MetricStatus
     lower_bound: Number | None = None
     upper_bound: Number | None = None
+    source_ids: list[Text] = Field(default_factory=list)
+    inputs: dict[str, JsonValue] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_value(self) -> Self:
@@ -87,6 +89,8 @@ class DecisionMetrics(ContractModel):
     secondary: SecondaryMetric
     spend_usd: Nonnegative | None = None
     qualifying_outcomes: Annotated[int, Field(ge=0)] | None = None
+    delivery_ids: list[Text] = Field(default_factory=list)
+    additional_metrics: list[SecondaryMetric | Metric] = Field(default_factory=list)
 
 
 class CreativeRecommendation(ContractModel):

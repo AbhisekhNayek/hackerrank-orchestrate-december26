@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from engine.case_metrics import CaseMetrics, calculate_case
 from engine.fallback import deferred_plan
 from prompts import REQUEST_INTENT
 from providers.base import Generation, Provider
@@ -15,6 +16,7 @@ class CaseRun:
     plan: CampaignPlan
     intent: Generation[RequestIntent]
     evidence: EvidenceBundle
+    metrics: CaseMetrics
 
     @property
     def delivery_ids(self) -> tuple[str, ...]:
@@ -32,5 +34,6 @@ def plan_case(
         intent = Generation("fallback", reason="offline")
     else:
         intent = provider.generate(REQUEST_INTENT, {"question": request.question})
-    plan = deferred_plan(request, bundle.scopes)
-    return CaseRun(plan, intent, bundle)
+    metrics = calculate_case(bundle)
+    plan = deferred_plan(request, bundle.scopes, metrics)
+    return CaseRun(plan, intent, bundle, metrics)
