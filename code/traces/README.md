@@ -7,3 +7,5 @@ Use the CLI's `--trace` option to create a local JSONL file here. Each case reco
 `allocation_solver` identifies the optimization method. `allocation_candidates` records each placement's evidence sources, binding limits, exclusion codes, and final spend in cents. `booking_options` records signed portfolio alternatives and the checks applied to each.
 
 `creative` includes catalog copy, CTA and language cues, inspected or unavailable media, source hashes, media paths, video windows, extracted timecodes, and linked recommendations. Gemini or local media preparation runs include an aggregate usage line for SDK calls, reported token usage, provider and observation cache hits, and failure counts.
+
+`intent_spec` records the locally validated request requirements. `comparisons` records completed arm membership, delivery-level and pooled readouts, attribution conclusions, and proposed test feasibility.

@@ -30,6 +30,14 @@ python -m evaluation.worked_metrics
 
 The worked regression checks all 37 cases, 59 funded placements, and 270 listed metric entries. The API also reports the 256 additional client deliveries in ineligible scopes for evidence review. The comparison uses the fields present in the worked metric rows and allows 0.005 USD or 0.005 percentage points for displayed metrics. It compares spend, balances, statuses, limits, flags, and counts exactly. The offline evaluator and tests use the worked answers as fixtures.
 
+## Comparison analysis and test design
+
+The planner shows each completed arm's assigned deliveries, historical spend, qualifying outcomes, and secondary counts or pending status. It pools deliveries when the assignment notes and cohort settings support a combined readout. The finding describes the compared creative, the recorded design limitations, and how today's guardrails and clearances affect the booking. Matched language tests show both the actual caption language and the audience setting.
+
+A proposed experiment specifies one change, a control, fixed conditions, and a rule based on both settled metrics. Priced proposals use the balance after rollout. The feasibility note covers any funding gap, approved distinct roster requirement, and timing constraint. For multiple signed slots, the planner chooses the largest feasible sample and records why other slots miss the requirements.
+
+`IntentSpec` records request requirements from local parsing. Optional Gemini interpretation uses `--intent-calls`, shares the configured Gemini pace and input allowance, and accepts only an exact excerpt from the question. Numerical results, pricing, and authorization come from Python and the cutoff-visible records.
+
 Reporting coverage can limit a scenario. A browser-session dashboard supports a conditional sensitivity calculation on its listed candidates. A full-cohort bound requires a validated, finite candidate set. An overdue report without a new settlement date leaves deadline feasibility pending. A signed quote shared by several deliveries needs evidence identifying its historical basis before it can support a per-placement projection.
 
 ## Rollout allocation

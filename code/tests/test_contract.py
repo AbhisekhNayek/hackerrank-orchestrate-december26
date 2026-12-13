@@ -44,7 +44,7 @@ class ContractTests(unittest.TestCase):
     def test_api_reconciles_budget_and_emits_exact_columns(self):
         request = read_requests(DATASET / "sample_marketing_requests.csv")[0]
         run = plan_case(request, EvidenceStore(DATASET))
-        self.assertEqual(run.intent.reason, "offline")
+        self.assertEqual(run.intent.reason, "deterministic")
         self.assertTrue(run.plan.allocations_json)
         self.assertEqual(check_contract([request], [run.plan]), [])
         self.assertTrue(run.delivery_ids)
@@ -61,9 +61,14 @@ class ContractTests(unittest.TestCase):
     def test_mock_response_and_fallback_leave_spend_unchanged(self):
         request = read_requests(DATASET / "sample_marketing_requests.csv")[0]
         store = EvidenceStore(DATASET)
-        mock = MockProvider(['{"tasks":["rollout"]}', '{"tasks":["wire_money"]}'])
+        question = "What would a future experiment look like?"
+        request = request.model_copy(update={"question": question})
+        mock = MockProvider(['{"experiment_excerpt":"What would a future experiment look like?"}',
+                             '{"experiment_excerpt":"Spend $500 and use an invented experiment."}'])
         accepted = plan_case(request, store, mock)
         invalid = plan_case(request, store, mock)
-        self.assertEqual(accepted.intent.value.tasks, ["rollout"])
-        self.assertEqual(invalid.intent.reason, "invalid_response")
-        self.assertEqual(accepted.plan, invalid.plan)
+        self.assertEqual(accepted.intent.value.experiment_excerpt, question)
+        self.assertEqual(invalid.intent.reason, "ungrounded_intent")
+        self.assertEqual(accepted.plan.allocations_json, invalid.plan.allocations_json)
+        self.assertTrue(any(c.status == "proposed" for c in accepted.plan.comparisons_json))
+        self.assertFalse(any(c.status == "proposed" for c in invalid.plan.comparisons_json))

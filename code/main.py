@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from agent import CaseRun, plan_case
 from config import REPO_ROOT, ConfigError, Settings
 from prompts import CONNECTIVITY, MEDIA_CONNECTIVITY
-from providers.base import MediaPart
+from providers.base import BoundedProvider, MediaPart
 from providers.cache import ResponseCache
 from providers.gemini import GeminiProvider
 from tools.creative_inspection import CreativeInspector
@@ -96,7 +96,9 @@ def _case_trace(run: CaseRun) -> dict[str, object]:
         "creative": run.creative.trace(),
         "intent_origin": run.intent.origin,
         "intent_status": run.intent.reason,
-        "tasks": run.intent.value.tasks if run.intent.value else [],
+        "tasks": run.intent_spec.capabilities,
+        "intent_spec": run.intent_spec.model_dump(mode="json", exclude_none=True),
+        "comparisons": [record.model_dump(mode="json", exclude_unset=True) for record in run.plan.comparisons_json],
     }
 
 
@@ -109,19 +111,24 @@ def run_plans(args: argparse.Namespace, settings: Settings) -> int:
     if not requests:
         raise CsvFormatError("No matching requests")
 
-    if args.creative_calls and settings.mode != "gemini":
-        raise ConfigError("A positive creative API budget requires Gemini mode")
-    if args.creative_calls and (not args.creative_rpm or not args.creative_input_tokens):
-        raise ConfigError("Live creative mode requires a request pace and input token budget")
-    cap = min(settings.max_api_calls, args.creative_calls)
+    requested_calls = args.creative_calls + args.intent_calls
+    if requested_calls and settings.mode != "gemini":
+        raise ConfigError("A positive API budget requires Gemini mode")
+    if requested_calls and (not args.creative_rpm or not args.creative_input_tokens):
+        raise ConfigError("Live Gemini requests require a request pace and input token budget")
+    cap = min(settings.max_api_calls, requested_calls)
     provider = None
     if settings.mode == "gemini" and cap and settings.api_key:
         creative_settings = replace(settings, max_api_calls=cap, max_attempts=1)
         provider = GeminiProvider(creative_settings, stop_on_quota=True, min_interval=60 / args.creative_rpm)
-    inspector = CreativeInspector(evidence.dataset, settings.model, ResponseCache(settings.cache_path), provider,
-                                  prepare=args.prepare_media, input_token_budget=args.creative_input_tokens)
+    intent_limit = min(args.intent_calls, args.creative_input_tokens // 2048)
+    interpreter = BoundedProvider(provider, intent_limit, max_question_bytes=1400) if provider and intent_limit else None
+    creative_provider = BoundedProvider(provider, args.creative_calls) if provider and args.creative_calls else None
+    creative_tokens = args.creative_input_tokens - 2048 * intent_limit
+    inspector = CreativeInspector(evidence.dataset, settings.model, ResponseCache(settings.cache_path), creative_provider,
+                                  prepare=args.prepare_media, input_token_budget=creative_tokens)
     try:
-        cases = [plan_case(request, evidence, creative_inspector=inspector) for request in requests]
+        cases = [plan_case(request, evidence, interpreter, creative_inspector=inspector) for request in requests]
         plans = [case.plan for case in cases]
         if args.output is None:
             write_plans(sys.stdout, plans)
@@ -151,7 +158,8 @@ def _creative_usage(inspector: CreativeInspector, provider: GeminiProvider | Non
         "calls_with_usage": 0, "calls_without_usage": 0, "failed_attempts": {}, "input_tokens": None,
         "output_tokens": None, "total_tokens": None,
     }
-    return {**metrics, "coverage": coverage, "creative_observations": dict(inspector.counts)}
+    return {**metrics, "coverage": coverage, "creative_observations": dict(inspector.counts),
+            "intent_origins": dict(Counter(case.intent.origin for case in cases))}
 
 
 def _nonnegative(value: str) -> int:
@@ -175,9 +183,12 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--prepare-media", action="store_true", help="extract selected samples even without Gemini")
     plan.add_argument("--creative-calls", type=_nonnegative, default=0,
                       help="remaining Gemini requests available for creative analysis in this run")
-    plan.add_argument("--creative-rpm", type=_nonnegative, default=0, help="available project requests per minute")
+    plan.add_argument("--intent-calls", type=_nonnegative, default=0,
+                      help="limit for ambiguous intent requests after deterministic interpretation")
+    plan.add_argument("--creative-rpm", "--gemini-rpm", type=_nonnegative, default=0,
+                      help="available project requests per minute")
     plan.add_argument("--creative-input-tokens", type=_nonnegative, default=0,
-                      help="conservative input token allowance for the creative run")
+                      help="conservative shared Gemini input token allowance for this run")
     commands.add_parser("smoke-gemini", help="validate Gemini connectivity with at most one generation")
     commands.add_parser("smoke-media", help="inspect one small release image with at most one generation")
     args = parser.parse_args(argv)

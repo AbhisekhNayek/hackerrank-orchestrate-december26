@@ -25,6 +25,9 @@ class SampleComparison:
     worked_allocations: int = 0
     matched_allocations: int = 0
     allocation_discrepancies: list[dict] = field(default_factory=list)
+    worked_comparisons: int = 0
+    matched_comparison_cases: int = 0
+    comparison_discrepancies: list[str] = field(default_factory=list)
 
 
 def differences(expected: dict, actual: dict, path: str = "") -> list[str]:
@@ -62,6 +65,7 @@ def compare_samples(dataset: Path) -> SampleComparison:
             continue
         run = plan_case(request, store)
         _compare_allocations(plan, run, report)
+        _compare_comparisons(plan, run.plan, report)
         eligible = {s.scope_id for s in run.evidence.scopes if s.eligible}
         actual = list(run.plan.decision_metrics_json)
         for row in plan.decision_metrics_json:
@@ -80,6 +84,28 @@ def compare_samples(dataset: Path) -> SampleComparison:
         report.additional_eligible_deliveries += sum(m.scope.scope_id in eligible for m in actual)
     report.discrepancies.extend(f"{case} missing request" for case in worked)
     return report
+
+
+def _compare_comparisons(worked, calculated, report: SampleComparison) -> None:
+    """Check identities and published feasibility fields with independent worked fixtures."""
+    report.worked_comparisons += len(worked.comparisons_json)
+    expected = [(row.status, row.comparison_id) for row in worked.comparisons_json]
+    actual = [(row.status, row.comparison_id) for row in calculated.comparisons_json]
+    before = len(report.comparison_discrepancies)
+    if actual != expected:
+        report.comparison_discrepancies.append(f"{worked.case_id} comparison identities {actual} differ from {expected}")
+        return
+    for exp, got in zip(worked.comparisons_json, calculated.comparisons_json):
+        if exp.status == "analyzed":
+            if exp.arms != got.arms:
+                report.comparison_discrepancies.append(f"{worked.case_id} different completed arm IDs")
+        else:
+            fields = ("estimated_cost_usd", "available_for_test_usd", "fits_budget", "fits_deadline",
+                      "sample_size_per_arm", "delivery_days", "reporting_days", "estimated_result_date")
+            for name in fields:
+                if getattr(exp, name) != getattr(got, name):
+                    report.comparison_discrepancies.append(f"{worked.case_id} different {name}")
+    report.matched_comparison_cases += len(report.comparison_discrepancies) == before
 
 
 def _compare_allocations(worked, run, report: SampleComparison) -> None:
@@ -111,4 +137,4 @@ if __name__ == "__main__":
     parser.add_argument("--dataset", type=Path, default=REPO_ROOT / "dataset")
     result = compare_samples(parser.parse_args().dataset)
     print(json.dumps(asdict(result), indent=2))
-    raise SystemExit(bool(result.discrepancies or result.allocation_discrepancies))
+    raise SystemExit(bool(result.discrepancies or result.allocation_discrepancies or result.comparison_discrepancies))

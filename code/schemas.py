@@ -109,10 +109,23 @@ class Comparison(ContractModel):
     held_fixed: list[Text]
 
 
+class ArmReadout(ContractModel):
+    arm_id: Text
+    delivery_ids: list[Text]
+    spend_usd: Nonnegative
+    qualifying_outcomes: int | None
+    primary: Metric | None
+    secondary: SecondaryMetric | None
+    deliveries: list[DecisionMetrics]
+
+
 class AnalyzedComparison(Comparison):
     status: Literal["analyzed"]
     comparison_id: Text
     finding: Text
+    arm_results: list[ArmReadout] = Field(default_factory=list)
+    interpretation: Literal["isolated_element", "combined_treatment", "confounded", "unresolved"] | None = None
+    allocation_effect: Text | None = None
 
 
 class ProposedComparison(Comparison):
@@ -127,6 +140,13 @@ class ProposedComparison(Comparison):
     delivery_days: Annotated[int, Field(ge=0)] | None = None
     reporting_days: Annotated[int, Field(ge=0)] | None = None
     estimated_result_date: date | None = None
+    fits_roster: bool | None = None
+    funding_shortfall_usd: Nonnegative | None = None
+    control_media_usd: Nonnegative | None = None
+    treatment_media_usd: Nonnegative | None = None
+    setup_fee_usd: Nonnegative | None = None
+    affordable_media_per_arm_usd: Nonnegative | None = None
+    feasibility_note: Text | None = None
 
     @model_validator(mode="after")
     def validate_cost_fields(self) -> Self:
@@ -153,10 +173,6 @@ class CampaignPlan(ContractModel):
     comparisons_json: list[ComparisonRecord]
     evidence_refs_json: list[EvidenceRef]
     rationale: Text
-
-
-class RequestIntent(ContractModel):
-    tasks: list[Literal["rollout", "creative_review", "completed_comparison", "proposed_test", "benchmark"]]
 
 
 class SmokeReply(ContractModel):

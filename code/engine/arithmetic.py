@@ -67,18 +67,20 @@ class TestSlot:
     total_usd: Decimal
     source_id: str
 
-    def timeline(self, deadline: date, request_id: str) -> Metric:
+    def timeline(self, deadline: date | None, request_id: str) -> Metric:
         if self.daily_per_arm <= 0 or self.assigned_per_arm <= 0 or self.review_days < 0:
             raise ValueError("Invalid slot throughput or timing")
         days = ceil(Fraction(self.assigned_per_arm, self.daily_per_arm))
         result = self.start + timedelta(days=days + self.review_days)
-        return metric("test_readout_slack", (deadline - result).days, "days", "projected",
+        slack = (deadline - result).days if deadline else None
+        return metric("test_readout_slack", slack, "days", "projected",
                       [request_id, self.source_id], {
                           "slot": self.name, "start_day_zero": self.start.isoformat(),
                           "distinct_required_per_arm": self.assigned_per_arm,
                           "approved_per_arm": self.available_per_arm, "daily_per_arm": self.daily_per_arm,
                           "fits_roster": self.assigned_per_arm <= self.available_per_arm,
                           "delivery_days": days, "review_days": self.review_days,
-                          "estimated_result_date": result.isoformat(), "deadline": deadline.isoformat(),
-                          "fits_deadline": result <= deadline, "cost_usd_both_arms": str(self.total_usd),
+                          "estimated_result_date": result.isoformat(), "deadline": deadline.isoformat() if deadline else None,
+                          "fits_deadline": result <= deadline if deadline else None,
+                          "cost_usd_both_arms": str(self.total_usd),
                       })

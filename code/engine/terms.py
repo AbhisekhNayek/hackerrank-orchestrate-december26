@@ -10,7 +10,8 @@ from schemas import CampaignRequest, Metric
 from tools.evidence_models import AdLimit
 
 MONEY = r"\$(\d+(?:\.\d+)?)"
-DAY = r"(?:\d{4}-\d{2}-\d{2}|[A-Z][a-z]+ \d{1,2})"
+DAY = (r"(?:\d{4}-\d{2}-\d{2}|(?:January|February|March|April|May|June|July|August|"
+       r"September|October|November|December) \d{1,2})")
 
 
 @dataclass(frozen=True)
@@ -92,10 +93,16 @@ def _date(text: str, reference: date) -> date:
     return min(candidates, key=lambda candidate: abs(candidate - reference))
 
 
-def test_timelines(request: CampaignRequest, limits: tuple[AdLimit, ...]) -> list[Metric]:
-    deadlines = re.findall(DAY, request.question)
-    if len(set(deadlines)) != 1:
-        return []
+def test_timelines(request: CampaignRequest, limits: tuple[AdLimit, ...],
+                   *, result_deadline: date | None = None, infer_deadline: bool = True) -> list[Metric]:
+    if result_deadline is None and infer_deadline:
+        deadlines = re.findall(DAY, request.question)
+        if len(set(deadlines)) != 1:
+            return []
+        try:
+            result_deadline = _date(deadlines[0], request.decision_deadline)
+        except ValueError:
+            return []
     metrics = []
     for limit in limits:
         note = limit.reason
@@ -105,8 +112,10 @@ def test_timelines(request: CampaignRequest, limits: tuple[AdLimit, ...]) -> lis
         lag = re.search(r"allow (\d+|one|two|three)(?: more)? days? after delivery", note, re.I)
         if not start_match or not lag:
             continue
-        start = _date(start_match[1], request.as_of)
-        deadline = _date(deadlines[0], request.decision_deadline)
+        try:
+            start = _date(start_match[1], request.as_of)
+        except ValueError:
+            continue
         review = int(lag[1]) if lag[1].isdigit() else {"one": 1, "two": 2, "three": 3}[lag[1].lower()]
         # Each quoted slot uses concurrent arms. Enrollment is a slot-wide
         # unique roster, independent of the number the traffic team can serve daily.
@@ -117,6 +126,7 @@ def test_timelines(request: CampaignRequest, limits: tuple[AdLimit, ...]) -> lis
             if not (required and daily and roster):
                 continue
             total = re.search(r"(Standard|Accelerated) costs " + MONEY + " total", sentence)
+            media, fee = None, None
             if total:
                 name, cost = total[1], Decimal(total[2])
             else:
@@ -125,8 +135,14 @@ def test_timelines(request: CampaignRequest, limits: tuple[AdLimit, ...]) -> lis
                 if not per_arm or (not setup and "no setup charge" not in note):
                     continue
                 name = "signed test slot"
-                cost = 2 * Decimal(per_arm[1]) + (Decimal(setup[1]) if setup else 0)
+                media = Decimal(per_arm[1])
+                fee = Decimal(setup[1]) if setup else Decimal(0)
+                cost = 2 * media + fee
             slot = TestSlot(name, start, int(required[1]), int(roster[1]), int(daily[1]),
                             review, cost, limit.limit_id)
-            metrics.append(slot.timeline(deadline, request.case_id))
+            entry = slot.timeline(result_deadline, request.case_id)
+            entry.inputs.update(media_per_arm_usd=str(media) if media is not None else None,
+                                setup_usd=str(fee) if fee is not None else None,
+                                scope_id=limit.scope_id, ad_id=limit.ad_id, slot_start_open=start >= request.as_of)
+            metrics.append(entry)
     return metrics
