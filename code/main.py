@@ -13,8 +13,11 @@ from pydantic import ValidationError
 
 from agent import CaseRun, plan_case
 from config import REPO_ROOT, ConfigError, Settings
-from prompts import CONNECTIVITY
+from prompts import CONNECTIVITY, MEDIA_CONNECTIVITY
+from providers.base import MediaPart
+from providers.cache import ResponseCache
 from providers.gemini import GeminiProvider
+from tools.creative_inspection import CreativeInspector
 from tools.csv_io import CsvFormatError, atomic_text, write_plans
 from tools.evidence import EvidenceStore
 
@@ -32,12 +35,33 @@ def smoke_gemini(settings: Settings) -> int:
     return 2 if result.reason in {"no_api_key", "call_limit"} else 1
 
 
+def smoke_media(settings: Settings) -> int:
+    root = (REPO_ROOT / "dataset" / "media").resolve()
+    paths = [p for p in root.rglob("*.jpg") if p.resolve().is_relative_to(root)]
+    if not paths:
+        raise ConfigError("No release image is available for the multimodal smoke test")
+    path = min(paths, key=lambda p: (p.stat().st_size, p.as_posix()))
+    single_call = replace(settings, max_api_calls=min(1, settings.max_api_calls), max_attempts=1)
+    provider = GeminiProvider(single_call, use_cache=False, stop_on_quota=True)
+    try:
+        result = provider.generate(MEDIA_CONNECTIVITY, {}, media=(MediaPart("release image", "image/jpeg", path.read_bytes()),))
+        print(json.dumps({"status": "ok" if result.value else result.reason,
+                          "asset": path.relative_to(root.parent).as_posix(),
+                          "observation": result.value.model_dump() if result.value else None,
+                          **provider.usage_summary()}))
+    finally:
+        provider.close()
+    return 0 if result.value else 2 if result.reason in {"no_api_key", "call_limit"} else 1
+
+
 def _check_write_paths(args: argparse.Namespace, settings: Settings) -> None:
     targets = [path.resolve() for path in (args.output, args.trace) if path is not None]
     if settings.mode == "gemini":
         targets.append(settings.cache_path.resolve())
     protected = [args.dataset.resolve(), (REPO_ROOT / "dataset").resolve()]
     inputs = {args.requests.resolve(), args.env_file.resolve(), (REPO_ROOT / ".env").resolve()}
+    if settings.mode != "gemini":
+        inputs.add(settings.cache_path.resolve())
     if any(target in inputs or any(target.is_relative_to(root) for root in protected) for target in targets):
         raise ConfigError("Output, trace, and cache paths must be separate from release inputs and local configuration")
     if len(targets) != len(set(targets)):
@@ -69,6 +93,7 @@ def _case_trace(run: CaseRun) -> dict[str, object]:
         "allocation_solver": run.allocation.solver,
         "allocation_candidates": [asdict(candidate) for candidate in run.allocation.candidates],
         "booking_options": run.allocation.booking_options,
+        "creative": run.creative.trace(),
         "intent_origin": run.intent.origin,
         "intent_status": run.intent.reason,
         "tasks": run.intent.value.tasks if run.intent.value else [],
@@ -84,9 +109,19 @@ def run_plans(args: argparse.Namespace, settings: Settings) -> int:
     if not requests:
         raise CsvFormatError("No matching requests")
 
-    provider = GeminiProvider(settings) if settings.mode == "gemini" else None
+    if args.creative_calls and settings.mode != "gemini":
+        raise ConfigError("A positive creative API budget requires Gemini mode")
+    if args.creative_calls and (not args.creative_rpm or not args.creative_input_tokens):
+        raise ConfigError("Live creative mode requires a request pace and input token budget")
+    cap = min(settings.max_api_calls, args.creative_calls)
+    provider = None
+    if settings.mode == "gemini" and cap and settings.api_key:
+        creative_settings = replace(settings, max_api_calls=cap, max_attempts=1)
+        provider = GeminiProvider(creative_settings, stop_on_quota=True, min_interval=60 / args.creative_rpm)
+    inspector = CreativeInspector(evidence.dataset, settings.model, ResponseCache(settings.cache_path), provider,
+                                  prepare=args.prepare_media, input_token_budget=args.creative_input_tokens)
     try:
-        cases = [plan_case(request, evidence, provider) for request in requests]
+        cases = [plan_case(request, evidence, creative_inspector=inspector) for request in requests]
         plans = [case.plan for case in cases]
         if args.output is None:
             write_plans(sys.stdout, plans)
@@ -97,15 +132,33 @@ def run_plans(args: argparse.Namespace, settings: Settings) -> int:
             with atomic_text(args.trace) as handle:
                 for case in cases:
                     handle.write(json.dumps(_case_trace(case), separators=(",", ":")) + "\n")
-                if provider is not None:
-                    handle.write(json.dumps({"usage": provider.usage_summary()}, separators=(",", ":")) + "\n")
-        if provider is not None:
-            fallback = Counter(case.intent.reason for case in cases if case.intent.reason)
-            print(json.dumps({"usage": provider.usage_summary(), "fallback_reasons": fallback}), file=sys.stderr)
+                if settings.mode == "gemini" or args.prepare_media:
+                    usage = _creative_usage(inspector, provider, settings, cases)
+                    handle.write(json.dumps({"usage": usage}, separators=(",", ":")) + "\n")
+        if settings.mode == "gemini" or args.prepare_media:
+            print(json.dumps({"usage": _creative_usage(inspector, provider, settings, cases)}), file=sys.stderr)
     finally:
         if provider is not None:
             provider.close()
     return 0
+
+
+def _creative_usage(inspector: CreativeInspector, provider: GeminiProvider | None,
+                    settings: Settings, cases: list[CaseRun]) -> dict:
+    coverage = Counter(item.state for case in cases for item in case.creative.media)
+    metrics = provider.usage_summary() if provider else {
+        "provider": "gemini", "model": settings.model, "api_calls": 0, "cache_hits": 0,
+        "calls_with_usage": 0, "calls_without_usage": 0, "failed_attempts": {}, "input_tokens": None,
+        "output_tokens": None, "total_tokens": None,
+    }
+    return {**metrics, "coverage": coverage, "creative_observations": dict(inspector.counts)}
+
+
+def _nonnegative(value: str) -> int:
+    number = int(value)
+    if number < 0:
+        raise argparse.ArgumentTypeError("Expected a nonnegative integer")
+    return number
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -119,11 +172,22 @@ def main(argv: list[str] | None = None) -> int:
     plan.add_argument("--mode", choices=("offline", "gemini"))
     plan.add_argument("--output", type=Path)
     plan.add_argument("--trace", type=Path)
+    plan.add_argument("--prepare-media", action="store_true", help="extract selected samples even without Gemini")
+    plan.add_argument("--creative-calls", type=_nonnegative, default=0,
+                      help="remaining Gemini requests available for creative analysis in this run")
+    plan.add_argument("--creative-rpm", type=_nonnegative, default=0, help="available project requests per minute")
+    plan.add_argument("--creative-input-tokens", type=_nonnegative, default=0,
+                      help="conservative input token allowance for the creative run")
     commands.add_parser("smoke-gemini", help="validate Gemini connectivity with at most one generation")
+    commands.add_parser("smoke-media", help="inspect one small release image with at most one generation")
     args = parser.parse_args(argv)
     try:
         settings = Settings.from_environment(args.env_file)
-        return smoke_gemini(settings) if args.command == "smoke-gemini" else run_plans(args, settings)
+        if args.command == "smoke-gemini":
+            return smoke_gemini(settings)
+        if args.command == "smoke-media":
+            return smoke_media(settings)
+        return run_plans(args, settings)
     except (ConfigError, CsvFormatError) as error:
         print(f"CampaignIQ: {error}", file=sys.stderr)
     except (OSError, ValidationError, csv.Error, sqlite3.Error) as error:

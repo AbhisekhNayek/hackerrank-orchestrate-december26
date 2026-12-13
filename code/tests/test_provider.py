@@ -1,3 +1,4 @@
+import base64
 import io
 import json
 import unittest
@@ -10,8 +11,8 @@ from unittest.mock import patch
 import httpx
 from google import genai
 
-from config import Settings
-from main import smoke_gemini
+from config import REPO_ROOT, Settings
+from main import smoke_gemini, smoke_media
 from prompts import CONNECTIVITY
 from providers.cache import ResponseCache, response_key
 from providers.gemini import GeminiProvider
@@ -155,3 +156,24 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["status"], "quota")
         self.assertEqual(len(self.requests), 1)
         self.assertNotIn(FAKE_KEY, output.getvalue())
+
+    def test_media_smoke_sends_release_image_and_records_actual_usage(self):
+        self.use_transport(response(text='{"visible_objects":["fixture object"]}'))
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(smoke_media(self.settings), 0)
+        stats = json.loads(output.getvalue())
+        body = json.loads(self.requests[0].content)
+        inline, = [part["inlineData"] for part in body["contents"][0]["parts"] if "inlineData" in part]
+        self.assertEqual(base64.urlsafe_b64decode(inline["data"]), (REPO_ROOT / "dataset" / stats["asset"]).read_bytes())
+        self.assertEqual((stats["api_calls"], stats["input_tokens"], stats["output_tokens"]), (1, 5, 3))
+
+    def test_creative_provider_stops_after_first_quota_error_and_counts_it(self):
+        self.use_transport(response(429), response())
+        provider = GeminiProvider(self.settings, stop_on_quota=True, sleep=self.sleeps.append)
+        self.addCleanup(provider.close)
+        self.assertEqual(provider.generate(CONNECTIVITY, {}).reason, "quota")
+        self.assertEqual(provider.generate(CONNECTIVITY, {}).reason, "quota_stopped")
+        self.assertEqual(provider.usage_summary()["failed_attempts"], {"quota": 1})
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.sleeps, [])

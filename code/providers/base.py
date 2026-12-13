@@ -13,6 +13,14 @@ class Prompt(Generic[Reply]):
     text: str
     schema_version: str
     schema: type[Reply]
+    max_output_tokens: int = 256
+
+
+@dataclass(frozen=True)
+class MediaPart:
+    label: str
+    mime_type: str
+    data: bytes
 
 
 @dataclass(frozen=True)
@@ -23,4 +31,5 @@ class Generation(Generic[Reply]):
 
 
 class Provider(Protocol):
-    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object]) -> Generation[Reply]: ...
+    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object], *,
+                 media: tuple[MediaPart, ...] = ()) -> Generation[Reply]: ...

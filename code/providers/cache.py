@@ -21,6 +21,8 @@ def response_key(model: str, prompt: Prompt, inputs: dict[str, object]) -> str:
         "inputs": inputs,
         "generation_profile": "gemini-developer-json-v1",
     }
+    if prompt.max_output_tokens != 256:
+        document["max_output_tokens"] = prompt.max_output_tokens
     return hashlib.sha256(canonical_json(document).encode("utf-8")).hexdigest()
 
 

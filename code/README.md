@@ -55,7 +55,20 @@ python code/main.py smoke-gemini
 python code/main.py plan --mode gemini --requests dataset/sample_marketing_requests.csv --trace code/traces/sample-gemini.jsonl
 ```
 
-The first command sends one small structured-generation request with no dataset content. It bypasses caching and retrying. It exits `0` for a validated reply, `2` when a key or call budget is unavailable, and `1` for a failed request or an invalid reply. Gemini mode on `plan` classifies request intent in the trace. Python computes metrics and allocations in either mode. The default is offline. Gemini mode uses the configured Gemini model and falls back locally on errors. Charges, if any, depend on the configured Gemini account and model.
+The first command sends one small structured-generation request with no dataset content. It bypasses caching and retrying. It exits `0` for a validated reply, `2` when a key or call budget is unavailable, and `1` for a failed request or an invalid reply. Python computes metrics and allocations in either mode. The default is offline.
+
+## Creative inspection
+
+The CLI selects media for requests about creative changes, served assets, or a linked peer. It reads the actual ad caption and CTA. FFmpeg extracts images, crops, frames, and relevant audio in memory. Video observations use actual source frame timestamps and the delivery's recorded playback windows where available. Galleries retain their card order. A missing model result or unextractable interval is marked in the trace.
+
+```console
+python code/main.py smoke-media
+python code/main.py plan --mode offline --prepare-media --requests dataset/sample_marketing_requests.csv --trace code/traces/creative-samples.jsonl
+```
+
+`smoke-media` makes at most one image analysis request. Offline preparation checks input bytes and sample extraction. For live analysis, set `--mode gemini` and supply `--creative-calls`, `--creative-rpm` and `--creative-input-tokens` using the active project limits and remaining budget. Keep the run's input allowance within the project's available per-minute quota. The allowance is a conservative estimate. Actual token counts come from successful SDK responses. The CLI bounds each batch, paces calls, stops on quota exhaustion, and can reuse validated local observations without a key. [Google AI Studio quota guidance](https://ai.google.dev/gemini-api/docs/rate-limits)
+
+Observation cache keys include the source asset hash, model, prompt and schema versions, crop and extraction profile. Each trace maps cached findings back to the current ad, card, delivery, path, and, for video, the source timestamp. Proposed edits cite a catalog line or an observed sample. Engagement can motivate a test whose decision uses the qualifying outcome and secondary metric. Peer evidence supplies inspiration. Creative observations can inform review of signed placement conditions. The allocator still requires verified clearance for authorization.
 
 | Setting | Default and behavior |
 | --- | --- |

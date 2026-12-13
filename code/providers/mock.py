@@ -3,7 +3,7 @@ from collections.abc import Iterable
 
 from pydantic import ValidationError
 
-from providers.base import Generation, Prompt, Reply
+from providers.base import Generation, MediaPart, Prompt, Reply
 
 
 class MockProvider:
@@ -13,7 +13,8 @@ class MockProvider:
         self.responses = deque(responses)
         self.calls = 0
 
-    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object]) -> Generation[Reply]:
+    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object], *,
+                 media: tuple[MediaPart, ...] = ()) -> Generation[Reply]:
         self.calls += 1
         if not self.responses:
             return Generation("fallback", reason="mock_exhausted")

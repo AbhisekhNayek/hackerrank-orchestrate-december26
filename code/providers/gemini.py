@@ -1,5 +1,6 @@
 """Gemini Developer API transport, retry policy, and in-run usage accounting."""
 
+import hashlib
 import math
 import time
 from collections import Counter
@@ -11,7 +12,7 @@ from threading import Lock
 from pydantic import ValidationError
 
 from config import Settings
-from providers.base import Generation, Prompt, Reply
+from providers.base import Generation, MediaPart, Prompt, Reply
 from providers.cache import ResponseCache, canonical_json, response_key
 
 TOKEN_FIELDS = {
@@ -24,7 +25,8 @@ TOKEN_FIELDS = {
 
 
 class GeminiProvider:
-    def __init__(self, settings: Settings, *, use_cache: bool = True, sleep: Callable[[float], None] = time.sleep):
+    def __init__(self, settings: Settings, *, use_cache: bool = True, stop_on_quota: bool = False,
+                 min_interval: float = 0, sleep: Callable[[float], None] = time.sleep):
         self.settings = settings
         self.cache = ResponseCache(settings.cache_path) if use_cache else None
         self.sleep = sleep
@@ -34,6 +36,11 @@ class GeminiProvider:
         self.cache_hits = 0
         self.calls_with_usage = 0
         self.tokens: Counter[str] = Counter()
+        self.failures: Counter[str] = Counter()
+        self.min_interval = min_interval
+        self.last_call: float | None = None
+        self.stop_on_quota = stop_on_quota
+        self.quota_exhausted = False
 
     def _client(self):
         from google import genai
@@ -58,12 +65,13 @@ class GeminiProvider:
             self.client.close()
             self.client = None
 
-    def usage_summary(self) -> dict[str, int | str | None]:
+    def usage_summary(self) -> dict[str, object]:
         with self.lock:
             return {
                 "provider": "gemini", "model": self.settings.model, "api_calls": self.calls,
                 "cache_hits": self.cache_hits, "calls_with_usage": self.calls_with_usage,
                 "calls_without_usage": self.calls - self.calls_with_usage,
+                "failed_attempts": dict(self.failures),
                 **{key: self.tokens.get(key) for key in TOKEN_FIELDS},
             }
 
@@ -80,14 +88,19 @@ class GeminiProvider:
 
     def _claim_call(self) -> bool:
         with self.lock:
-            if self.calls >= self.settings.max_api_calls:
+            if self.quota_exhausted or self.calls >= self.settings.max_api_calls:
                 return False
+            if self.min_interval and self.last_call is not None:
+                wait = self.min_interval - (time.monotonic() - self.last_call)
+                if wait > 0:
+                    self.sleep(wait)
+            self.last_call = time.monotonic()
             self.calls += 1
             return True
 
     def _has_call_available(self) -> bool:
         with self.lock:
-            return self.calls < self.settings.max_api_calls
+            return not self.quota_exhausted and self.calls < self.settings.max_api_calls
 
     def _validated(self, prompt: Prompt[Reply], payload: str | None) -> Reply | None:
         if not payload or not isinstance(payload, str):
@@ -101,16 +114,22 @@ class GeminiProvider:
             return None
         return parsed
 
-    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object]) -> Generation[Reply]:
+    def generate(self, prompt: Prompt[Reply], inputs: dict[str, object], *,
+                 media: tuple[MediaPart, ...] = ()) -> Generation[Reply]:
         if not self.settings.api_key:
             return Generation("fallback", reason="no_api_key")
         contents = f"{prompt.text}\n\nInput JSON:\n{canonical_json(inputs)}"
-        if self.settings.api_key in contents:
+        if self.settings.api_key in contents or any(self.settings.api_key in part.label for part in media):
             return Generation("fallback", reason="sensitive_input")
+        if sum(len(part.data) for part in media) > 12_000_000:
+            return Generation("fallback", reason="inline_media_too_large")
 
         cache_key = None
         if self.cache is not None:
-            cache_key = response_key(self.settings.model, prompt, inputs)
+            fingerprints = [{"sha256": hashlib.sha256(part.data).hexdigest(),
+                             "mime": part.mime_type, "label": part.label} for part in media]
+            keyed = {"inputs": inputs, "media": fingerprints} if media else inputs
+            cache_key = response_key(self.settings.model, prompt, keyed)
             cached = self._validated(prompt, self.cache.get(cache_key))
             if cached is not None:
                 with self.lock:
@@ -118,16 +137,22 @@ class GeminiProvider:
                 return Generation("cache", cached)
 
         if not self._has_call_available():
-            return Generation("fallback", reason="call_limit")
+            return Generation("fallback", reason="quota_stopped" if self.quota_exhausted else "call_limit")
         try:
             from google.genai import errors, types
             from httpx import TimeoutException, TransportError
 
             client = self._client()
+            if media:
+                parts = [types.Part.from_text(text=contents)]
+                for part in media:
+                    parts.extend((types.Part.from_text(text=part.label),
+                                  types.Part.from_bytes(data=part.data, mime_type=part.mime_type)))
+                contents = types.Content(role="user", parts=parts)
             config = types.GenerateContentConfig(
                 response_mime_type="application/json",
                 response_json_schema=prompt.schema.model_json_schema(),
-                max_output_tokens=256,
+                max_output_tokens=prompt.max_output_tokens,
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
             )
         except ImportError:
@@ -151,10 +176,16 @@ class GeminiProvider:
                 if error.code == 429:
                     reason = "quota"
                     retry_after = _retry_after(error)
+                    if self.stop_on_quota:
+                        with self.lock:
+                            self.quota_exhausted = True
                 elif error.code in {408, 500, 502, 503, 504}:
                     reason = "timeout" if error.code == 408 else "server_error"
                 else:
-                    return Generation("fallback", reason=f"http_{error.code}" if isinstance(error.code, int) else "api_error")
+                    reason = f"http_{error.code}" if isinstance(error.code, int) else "api_error"
+                    with self.lock:
+                        self.failures[reason] += 1
+                    return Generation("fallback", reason=reason)
             else:
                 self._record_usage(response)
                 reply = self._validated(prompt, response.text)
@@ -164,6 +195,8 @@ class GeminiProvider:
                     return Generation("gemini", reply)
                 reason = "invalid_response"
 
+            with self.lock:
+                self.failures[reason] += 1
             if attempt + 1 >= self.settings.max_attempts or not self._has_call_available():
                 return Generation("fallback", reason=reason)
             if retry_after > self.settings.max_backoff_seconds:
